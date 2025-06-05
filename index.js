@@ -33,7 +33,10 @@ const client = new mongodb.MongoClient(uri, {
     deprecationErrors: true,
   },
 });
-
+// middleware
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount),
+});
 const verifyFireBaseToken = async (req, res, next) => {
   const authHeader = req.headers?.authorization;
 
@@ -42,22 +45,18 @@ const verifyFireBaseToken = async (req, res, next) => {
   }
 
   const token = authHeader.split(" ")[1];
-  console.log(token);
-  // try {
-  //   const decoded = await admin.auth().verifyIdToken(token);
-  //   console.log("decoded token", decoded);
-  //   req.decoded = decoded;
-  //   next();
-  // } catch (error) {
-  //   return res.status(401).send({ message: "unauthorized access" });
-  // }
-  next();
+  if (!token) {
+    return res.status(401).send({ message: "unauthorized access" });
+  }
+  try {
+    const decoded = await admin.auth().verifyIdToken(token);
+    console.log("decoded token", decoded);
+    req.decoded = decoded;
+    next();
+  } catch (error) {
+    return res.status(401).send({ message: "unauthorized access" });
+  }
 };
-
-// middleware
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
-});
 
 async function run() {
   try {
@@ -66,7 +65,7 @@ async function run() {
     const commentsDB = client.db("durjog-bd").collection("comments");
     const usersDB = client.db("durjog-bd").collection("users");
 
-    app.post("/blog-post", async (req, res) => {
+    app.post("/blog-post", verifyFireBaseToken, async (req, res) => {
       const post = req.body;
       post.createdAt = new Date();
       post.updatedAt = new Date();
@@ -74,7 +73,7 @@ async function run() {
       res.send(result);
     });
 
-    app.get("/blog-posts", verifyFireBaseToken, async (req, res) => {
+    app.get("/blog-posts", async (req, res) => {
       const size = parseInt(req.query.size);
       const query = {};
 
@@ -86,7 +85,7 @@ async function run() {
         return res.send(posts);
       }
     });
-    app.get("/blog/:id", verifyFireBaseToken, async (req, res) => {
+    app.get("/blog/:id", async (req, res) => {
       const id = req.params.id;
       const query = { _id: new mongodb.ObjectId(id) };
       const post = await postsDB.findOne(query);
@@ -96,7 +95,7 @@ async function run() {
         return res.status(404).send({ message: "Post not found" });
       }
     });
-    app.patch("/blog/:id", async (req, res) => {
+    app.patch("/blog/:id", verifyFireBaseToken, async (req, res) => {
       const id = req.params.id;
       const { _id, ...post } = req.body;
       post.updatedAt = new Date();
@@ -109,9 +108,12 @@ async function run() {
     });
 
     // wishlist
-    app.patch("/wishlist/:id", async (req, res) => {
+    app.patch("/wishlist/:id", verifyFireBaseToken, async (req, res) => {
       const id = req.params.id;
       const { uid } = req.body;
+      if (req.decoded.uid !== uid) {
+        return res.status(403).send({ message: "Forbidden" });
+      }
       const query = { _id: new mongodb.ObjectId(id) };
       const result = await postsDB.findOne(query);
       if (!result) {
@@ -131,6 +133,9 @@ async function run() {
 
     app.get("/wishlist/:id", async (req, res) => {
       const id = req.params.id;
+      if (!id) {
+        return res.status(400).send({ message: "Post ID is required" });
+      }
       const query = {};
       const post = await postsDB.find(query).toArray();
       if (!post) {
@@ -144,10 +149,12 @@ async function run() {
       res.send(filtered);
     });
 
-    app.patch("/wishlist/remove/:id", async (req, res) => {
+    app.patch("/wishlist/remove/:id", verifyFireBaseToken, async (req, res) => {
       const id = req.params.id;
       const { userId } = req.body;
-
+      if (req.decoded.uid !== userId) {
+        return res.status(403).send({ message: "Forbidden" });
+      }
       const query = { _id: new mongodb.ObjectId(id) };
       const result = await postsDB.findOne(query);
       if (!result) {
@@ -163,7 +170,7 @@ async function run() {
     });
 
     // comments
-    app.post("/blog/:id/comment", async (req, res) => {
+    app.post("/blog/:id/comment", verifyFireBaseToken, async (req, res) => {
       const id = req.params.id;
       const comment = req.body;
       // comment.postId = id;
