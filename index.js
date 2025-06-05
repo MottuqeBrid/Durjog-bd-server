@@ -45,31 +45,84 @@ async function run() {
   try {
     await client.connect();
     const postsDB = client.db("durjog-bd").collection("posts");
-    // const usersDB = client.db("durjog-bd").collection("users");
+    const commentsDB = client.db("durjog-bd").collection("comments");
+    const usersDB = client.db("durjog-bd").collection("users");
 
     app.post("/blog-post", async (req, res) => {
       const post = req.body;
+      post.createdAt = new Date();
+      post.updatedAt = new Date();
       const result = await postsDB.insertOne(post);
       res.send(result);
     });
 
     app.get("/blog-posts", async (req, res) => {
       const size = parseInt(req.query.size);
-      const to = parseInt(req.query.to);
-      console.log("Size:", size, to);
       const query = {};
 
       const cursor = postsDB.find(query);
       const posts = (await cursor.toArray()).reverse();
       if (size) {
         return res.send(posts.slice(0, size));
+      } else {
+        return res.send(posts);
       }
-      if (size === 0) {
-        res.send(posts);
+    });
+    app.get("/blog/:id", async (req, res) => {
+      const id = req.params.id;
+      const query = { _id: new mongodb.ObjectId(id) };
+      const post = await postsDB.findOne(query);
+      if (post) {
+        return res.send(post);
+      } else {
+        return res.status(404).send({ message: "Post not found" });
       }
-      if (to) {
-        return res.send(posts.slice(size, to));
+    });
+    app.patch("/blog/:id", async (req, res) => {
+      const id = req.params.id;
+      const { _id, ...post } = req.body;
+      post.updatedAt = new Date();
+      const query = { _id: new mongodb.ObjectId(id) };
+      const result = await postsDB.updateOne(query, { $set: post });
+      if (result.matchedCount === 0) {
+        return res.status(404).send({ message: "Post not found" });
       }
+      res.send(result);
+    });
+
+    // wishlist
+    // app.patch("/wishlist/:id", async (req, res) => {
+    //   const id = req.params.id;
+    //   // const { userId, postId } = req.body;
+    //   const { _id, ...wishlist } = req.body;
+    // });
+
+    // comments
+    app.post("/blog/:id/comment", async (req, res) => {
+      const id = req.params.id;
+      const comment = req.body;
+      // comment.postId = id;
+      comment.createdAt = new Date();
+      comment.updatedAt = new Date();
+      const query = { _id: new mongodb.ObjectId(id) };
+      const result = await commentsDB.insertOne(comment);
+      console.log(result.insertedId.toString());
+      const post = await postsDB.findOne(query);
+      if (!post) {
+        return res.status(404).send({ message: "Post not found" });
+      }
+
+      post.commentsCount = post.commentsCount + 1;
+      post.comments.push(result.insertedId.toString());
+      await postsDB.updateOne(query, { $set: post });
+      res.send(result);
+    });
+    app.get("/blog/:id/comments", async (req, res) => {
+      const id = req.params.id;
+      const query = { blogId: id };
+      const cursor = commentsDB.find(query);
+      const comments = await cursor.toArray();
+      res.send(comments);
     });
 
     console.log(
