@@ -43,10 +43,35 @@ const client = new mongodb.MongoClient(uri, {
 });
 async function run() {
   try {
-    // Connect the client to the server	(optional starting in v4.7)
     await client.connect();
-    // Send a ping to confirm a successful connection
-    await client.db("admin").command({ ping: 1 });
+    const postsDB = client.db("durjog-bd").collection("posts");
+    // const usersDB = client.db("durjog-bd").collection("users");
+
+    app.post("/blog-post", async (req, res) => {
+      const post = req.body;
+      const result = await postsDB.insertOne(post);
+      res.send(result);
+    });
+
+    app.get("/blog-posts", async (req, res) => {
+      const size = parseInt(req.query.size);
+      const to = parseInt(req.query.to);
+      console.log("Size:", size, to);
+      const query = {};
+
+      const cursor = postsDB.find(query);
+      const posts = (await cursor.toArray()).reverse();
+      if (size) {
+        return res.send(posts.slice(0, size));
+      }
+      if (size === 0) {
+        res.send(posts);
+      }
+      if (to) {
+        return res.send(posts.slice(size, to));
+      }
+    });
+
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
     );
