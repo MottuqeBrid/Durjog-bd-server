@@ -4,10 +4,10 @@ require("dotenv").config();
 const admin = require("firebase-admin");
 const mongodb = require("mongodb");
 
-// const decoded = Buffer.from(process.env.FB_SERVICE_KEY, "base64").toString(
-//   "utf8"
-// );
-// const serviceAccount = JSON.parse(decoded);
+const decoded = Buffer.from(process.env.FIREBASE_API_KEY, "base64").toString(
+  "utf8"
+);
+const serviceAccount = JSON.parse(decoded);
 const app = express();
 const port = process.env.PORT || 3000;
 
@@ -26,14 +26,6 @@ app.use(express.json());
 // connect to MongoDB
 const uri = process.env.MONGODB_URL;
 
-// Create a MongoClient with a MongoClientOptions object to set the Stable API version
-// const client = new MongoClient(uri, {
-//   serverApi: {
-//     version: ServerApiVersion.v1,
-//     strict: true,
-//     deprecationErrors: true,
-//   }
-// });
 const client = new mongodb.MongoClient(uri, {
   serverApi: {
     version: mongodb.ServerApiVersion.v1,
@@ -41,6 +33,32 @@ const client = new mongodb.MongoClient(uri, {
     deprecationErrors: true,
   },
 });
+
+const verifyFireBaseToken = async (req, res, next) => {
+  const authHeader = req.headers?.authorization;
+
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return res.status(401).send({ message: "unauthorized access" });
+  }
+
+  const token = authHeader.split(" ")[1];
+  console.log(token);
+  // try {
+  //   const decoded = await admin.auth().verifyIdToken(token);
+  //   console.log("decoded token", decoded);
+  //   req.decoded = decoded;
+  //   next();
+  // } catch (error) {
+  //   return res.status(401).send({ message: "unauthorized access" });
+  // }
+  next();
+};
+
+// middleware
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount),
+});
+
 async function run() {
   try {
     await client.connect();
@@ -56,7 +74,7 @@ async function run() {
       res.send(result);
     });
 
-    app.get("/blog-posts", async (req, res) => {
+    app.get("/blog-posts", verifyFireBaseToken, async (req, res) => {
       const size = parseInt(req.query.size);
       const query = {};
 
@@ -68,7 +86,7 @@ async function run() {
         return res.send(posts);
       }
     });
-    app.get("/blog/:id", async (req, res) => {
+    app.get("/blog/:id", verifyFireBaseToken, async (req, res) => {
       const id = req.params.id;
       const query = { _id: new mongodb.ObjectId(id) };
       const post = await postsDB.findOne(query);
@@ -91,11 +109,58 @@ async function run() {
     });
 
     // wishlist
-    // app.patch("/wishlist/:id", async (req, res) => {
-    //   const id = req.params.id;
-    //   // const { userId, postId } = req.body;
-    //   const { _id, ...wishlist } = req.body;
-    // });
+    app.patch("/wishlist/:id", async (req, res) => {
+      const id = req.params.id;
+      const { uid } = req.body;
+      const query = { _id: new mongodb.ObjectId(id) };
+      const result = await postsDB.findOne(query);
+      if (!result) {
+        return res.status(404).send({ message: "Post not found" });
+      }
+      if (!result.wishlist) {
+        result.wishlist = [uid];
+      } else {
+        if (result.wishlist.includes(uid)) {
+          return res.send(result);
+        }
+        result.wishlist.push(uid);
+      }
+      await postsDB.updateOne(query, { $set: result });
+      res.send(result);
+    });
+
+    app.get("/wishlist/:id", async (req, res) => {
+      const id = req.params.id;
+      const query = {};
+      const post = await postsDB.find(query).toArray();
+      if (!post) {
+        return res.status(404).send({ message: "Post not found" });
+      }
+      const filtered = post.filter((po) => {
+        if (po.wishlist.includes(id)) {
+          return po;
+        }
+      });
+      res.send(filtered);
+    });
+
+    app.patch("/wishlist/remove/:id", async (req, res) => {
+      const id = req.params.id;
+      const { userId } = req.body;
+
+      const query = { _id: new mongodb.ObjectId(id) };
+      const result = await postsDB.findOne(query);
+      if (!result) {
+        return res.status(404).send({ message: "Post not found" });
+      }
+      const index = result.wishlist.indexOf(userId);
+      if (index === -1) {
+        return res.send(result);
+      }
+      result.wishlist.splice(index, 1);
+      await postsDB.updateOne(query, { $set: result });
+      res.send(result);
+    });
 
     // comments
     app.post("/blog/:id/comment", async (req, res) => {
@@ -106,7 +171,6 @@ async function run() {
       comment.updatedAt = new Date();
       const query = { _id: new mongodb.ObjectId(id) };
       const result = await commentsDB.insertOne(comment);
-      console.log(result.insertedId.toString());
       const post = await postsDB.findOne(query);
       if (!post) {
         return res.status(404).send({ message: "Post not found" });
