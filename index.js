@@ -78,23 +78,15 @@ async function run() {
       const query = {};
 
       const cursor = postsDB.find(query);
-      const posts = (await cursor.toArray()).reverse();
+      const posts = await cursor.toArray();
+      await posts.reverse();
       if (size) {
         return res.send(posts.slice(0, size));
       } else {
         return res.send(posts);
       }
     });
-    app.get("/blog/:id", async (req, res) => {
-      const id = req.params.id;
-      const query = { _id: new mongodb.ObjectId(id) };
-      const post = await postsDB.findOne(query);
-      if (post) {
-        return res.send(post);
-      } else {
-        return res.status(404).send({ message: "Post not found" });
-      }
-    });
+
     app.patch("/blog/:id", verifyFireBaseToken, async (req, res) => {
       const id = req.params.id;
       const { _id, ...post } = req.body;
@@ -106,35 +98,41 @@ async function run() {
       }
       res.send(result);
     });
-
-    // wishlist
-    app.patch("/wishlist/:id", verifyFireBaseToken, async (req, res) => {
-      const id = req.params.id;
-      const { uid } = req.body;
-      if (req.decoded.uid !== uid) {
-        return res.status(403).send({ message: "Forbidden" });
+    app.get("/blog/search", async (req, res) => {
+      // console.log(req.query);
+      const { title, category } = req.query;
+      const query = {};
+      if (title?.trim()) {
+        query.title = { $regex: title?.trim(), $options: "i" };
       }
-      const query = { _id: new mongodb.ObjectId(id) };
-      const result = await postsDB.findOne(query);
+      if (category) {
+        query.category = category;
+      }
+      const cursor = postsDB.find(query);
+      const result = await cursor.toArray();
       if (!result) {
         return res.status(404).send({ message: "Post not found" });
       }
-      if (!result.wishlist) {
-        result.wishlist = [uid];
-      } else {
-        if (result.wishlist.includes(uid)) {
-          return res.send(result);
-        }
-        result.wishlist.push(uid);
-      }
-      await postsDB.updateOne(query, { $set: result });
+      result.reverse();
       res.send(result);
+    });
+
+    app.get("/blog/:id", async (req, res) => {
+      const id = req.params.id;
+      console.log(id);
+      const query = { _id: new mongodb.ObjectId(id) };
+      const post = await postsDB.findOne(query);
+      if (post) {
+        return res.send(post);
+      } else {
+        return res.status(404).send({ message: "Post not found" });
+      }
     });
 
     app.get("/wishlist/:id", async (req, res) => {
       const id = req.params.id;
       if (!id) {
-        return res.status(400).send({ message: "Post ID is required" });
+        return res.status(400).send({ message: "User ID is required" });
       }
       const query = {};
       const post = await postsDB.find(query).toArray();
@@ -205,12 +203,6 @@ async function run() {
   }
 }
 run().catch(console.dir);
-
-// const serviceAccount = require("./firebase-admin.json");
-
-// admin.initializeApp({
-//   credential: admin.credential.cert(serviceAccount),
-// });
 
 app.get("/", (req, res) => {
   res.send("Hello, World!");
